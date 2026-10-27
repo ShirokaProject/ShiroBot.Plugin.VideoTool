@@ -22,13 +22,23 @@ internal static class VideoOperations
         if (command.Operation == ToolOperation.Gif)
         {
             var gifConfig = config.ForGifCommand(command);
-            return new(OutputKind.Image, await GifConverter.ConvertAsync(input, directory, gifConfig, token), Width: gifConfig.Width, Height: gifConfig.Height);
+            var gifPath = await GifConverter.ConvertAsync(input, directory, gifConfig, token);
+            if (gifConfig.FitMode == "full")
+            {
+                // The full-frame output fits inside the configured bounds; report its actual dimensions.
+                var gifInfo = await MediaProbe.ReadAsync(gifPath, gifConfig, token);
+                return new(OutputKind.Image, gifPath, Width: gifInfo.Width, Height: gifInfo.Height);
+            }
+            return new(OutputKind.Image, gifPath, Width: gifConfig.Width, Height: gifConfig.Height);
         }
         var info = await MediaProbe.ReadAsync(input, config, token);
         if (command.Operation == ToolOperation.Info) return new(OutputKind.Text, Text: info.Describe());
+        if (command.Operation is ToolOperation.Reverse or ToolOperation.Speed && info.VideoCodec == "gif")
+            return await GifAnimation.TransformAsync(command, input, directory, info, config, token);
         var path = Path.Combine(directory, command.Operation switch
         {
             ToolOperation.Clip => "clip.mp4", ToolOperation.Mp3 => "audio.mp3",
+            ToolOperation.Reverse => "reversed.mp4", ToolOperation.Speed => "speed.mp4",
             ToolOperation.Compress => "compressed.mp4", ToolOperation.Cover => "cover.jpg",
             _ => throw new ArgumentException("不支持的操作。")
         });
@@ -48,6 +58,35 @@ internal static class VideoOperations
                     clip.AddRange(VideoEncoding(config));
                     clip.AddRange(["-crf", N(config.VideoCrf), "-c:a", "aac", "-b:a", $"{config.VideoAudioKbps}k", "-movflags", "+faststart", path]);
                     await RunAsync(config, clip, token);
+                    break;
+                case ToolOperation.Reverse:
+                case ToolOperation.Speed:
+                    var reverse = command.Operation == ToolOperation.Reverse;
+                    if (!double.IsFinite(command.Speed) || command.Speed < 0.1 || command.Speed > 16)
+                        throw new ArgumentException("倍速范围为 0.1 到 16。");
+                    if (reverse)
+                    {
+                        var ratio = Math.Min(1d, config.VideoMaxHeight / (double)Math.Max(1, info.Height));
+                        var frames = Math.Ceiling(info.Duration * (info.Fps > 0 ? Math.Min(info.Fps, config.VideoMaxFps) : config.VideoMaxFps));
+                        // yuv420p at the filter boundary; reserve space for audio and filter overhead too.
+                        var memory = info.Width * ratio * info.Height * ratio * 1.5 * frames
+                            + info.Duration * Math.Max(48000, info.SampleRate) * Math.Max(2, info.Channels) * 8;
+                        if (memory > config.ReverseBufferMiB * 1048576d)
+                            throw new ArgumentException($"倒放解码缓存预计超过 {config.ReverseBufferMiB} MiB，请先用 vclip 截取较短片段，或降低视频高度/帧率。");
+                    }
+                    var transform = Input(input);
+                    var visual = reverse
+                        ? VideoFilter(info, config) + ",format=yuv420p,reverse,setpts=PTS-STARTPTS"
+                        : $"setpts=(PTS-STARTPTS)/{N(command.Speed)}," + VideoFilter(info with { Fps = info.Fps * command.Speed }, config);
+                    transform.AddRange(["-map", "0:v:0", "-vf", visual]);
+                    transform.AddRange(VideoEncoding(config));
+                    transform.AddRange(["-crf", N(config.VideoCrf)]);
+                    if (info.AudioCodec is not null)
+                        transform.AddRange(["-map", "0:a:0", "-af", reverse ? "areverse,asetpts=PTS-STARTPTS" : TempoFilter(command.Speed) + ",asetpts=PTS-STARTPTS",
+                            "-c:a", "aac", "-b:a", $"{config.VideoAudioKbps}k"]);
+                    else transform.Add("-an");
+                    transform.AddRange(["-movflags", "+faststart", path]);
+                    await RunAsync(config, transform, token);
                     break;
                 case ToolOperation.Mp3:
                     if (info.AudioCodec is null) throw new InvalidDataException("视频没有音轨，无法提取 MP3。");
@@ -188,6 +227,15 @@ internal static class VideoOperations
         {
             foreach (var file in Directory.EnumerateFiles(directory, "video-pass*")) File.Delete(file);
         }
+    }
+
+    internal static string TempoFilter(double speed)
+    {
+        var filters = new List<string>();
+        while (speed > 2) { filters.Add("atempo=2"); speed /= 2; }
+        while (speed < 0.5) { filters.Add("atempo=0.5"); speed /= 0.5; }
+        filters.Add("atempo=" + N(speed));
+        return string.Join(',', filters);
     }
 
     private static List<string> Input(string path, double start = 0) =>

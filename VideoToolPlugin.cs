@@ -8,8 +8,8 @@ using ShiroBot.SDK.Plugin;
 
 namespace ShiroBot.Plugin.VideoTool;
 
-[BotPlugin("VideoToGif", Name = "VideoTool 视频工具箱", Version = "0.1.3", Author = "greepar",
-    Description = "视频 GIF、截取、MP3、目标大小压缩、封面和信息查询；支持跨平台硬件编码实测、CPU 回退及 WebUI 配置。",
+[BotPlugin("VideoToGif", Name = "VideoTool 视频工具箱", Version = "0.1.4", Author = "greepar",
+    Description = "视频 GIF、倒放、倍速、截取、MP3、目标大小压缩、封面和信息查询；支持跨平台硬件编码实测、CPU 回退及 WebUI 配置。",
     GithubRepo = "ShirokaProject/ShiroBot.Plugin.VideoTool",
     Category = PluginCategory.Utility, IsPluginSingleFile = true,
     SharedAssemblies = "ShiroBot.Model.QQ;ShiroBot.Model.Discord;ShiroBot.Model.Telegram")]
@@ -29,8 +29,8 @@ public sealed class VideoToolPlugin : PluginBase<PluginConfig>, IPluginActionPro
     {
         foreach (var router in new[] { GroupCommands, DirectCommands })
         {
-            foreach (var command in new[] { "2mp3", "vinfo", "vhelp", "vhw" }) router.MapExact(command, HandleAsync);
-            foreach (var command in new[] { "2gif", "#gif", "vclip", "vcompress", "vcover" }) router.MapPrefix(command, HandleAsync);
+            foreach (var command in new[] { "2mp3", "vinfo", "vhelp", "vhw", "vreverse", "倒放" }) router.MapExact(command, HandleAsync);
+            foreach (var command in new[] { "2gif", "#gif", "vclip", "vcompress", "vcover", "vspeed", "倍速" }) router.MapPrefix(command, HandleAsync);
         }
     }
 
@@ -85,10 +85,11 @@ public sealed class VideoToolPlugin : PluginBase<PluginConfig>, IPluginActionPro
                 await Context.Message.ReplyAsync(message, [new TextSegment(report.Describe())], token);
                 return;
             }
-            var url = await ResolveSourceAsync(message, command.Url ?? "", command.QuoteOnly, config.MaxInputMiB * 1024L * 1024L, token);
+            var allowGif = command.Operation is ToolOperation.Reverse or ToolOperation.Speed;
+            var url = await ResolveSourceAsync(message, command.Url ?? "", command.QuoteOnly, allowGif, config.MaxInputMiB * 1024L * 1024L, token);
             if (url is null)
             {
-                await Context.Message.ReplyAsync(message, [new TextSegment("请引用一条视频消息或带视频后缀的文件消息再发送命令。发送 vhelp 查看用法。")], token);
+                await Context.Message.ReplyAsync(message, [new TextSegment(allowGif ? "请引用视频或 GIF 动图消息再发送命令。发送 vhelp 查看用法。" : "请引用一条视频消息或带视频后缀的文件消息再发送命令。发送 vhelp 查看用法。")], token);
                 return;
             }
             // Report missing tools before downloading a potentially large video.
@@ -193,18 +194,18 @@ public sealed class VideoToolPlugin : PluginBase<PluginConfig>, IPluginActionPro
         catch (Exception error) { BotLog.Warning($"无法发送 VideoTool 提示：{error.Message}"); }
     }
 
-    private async Task<string?> ResolveSourceAsync(MessageEvent message, string argument, bool quoteOnly, long limit, CancellationToken token)
+    private async Task<string?> ResolveSourceAsync(MessageEvent message, string argument, bool quoteOnly, bool allowGif, long limit, CancellationToken token)
     {
         if (argument.Length > 0) return RequireHttpUrl(argument);
         var source = message;
-        if (quoteOnly || !source.Segments.Any(IsVideo))
+        if (quoteOnly || !source.Segments.Any(segment => IsMedia(segment, allowGif)))
         {
             if (source.GetQuote() is not { } quote) return null;
             var quoted = await Context.Message.GetMessageAsync(message.Channel, quote.MessageId, token);
             if (quoted is null) return null;
             source = quoted;
         }
-        var segment = source.Segments.OfType<ResourceSegment>().FirstOrDefault(IsVideo);
+        var segment = source.Segments.OfType<ResourceSegment>().FirstOrDefault(segment => IsMedia(segment, allowGif));
         if (segment is null) return null;
         if (segment is FileSegment file)
         {
@@ -233,6 +234,9 @@ public sealed class VideoToolPlugin : PluginBase<PluginConfig>, IPluginActionPro
 
     internal static bool IsVideo(MessageSegment segment) => segment is VideoSegment ||
         segment is FileSegment file && VideoExtensions.Contains(Path.GetExtension(file.FileName) ?? "");
+
+    internal static bool IsMedia(MessageSegment segment, bool allowGif) => IsVideo(segment) || allowGif &&
+        (segment is ImageSegment || segment is FileSegment file && string.Equals(Path.GetExtension(file.FileName), ".gif", StringComparison.OrdinalIgnoreCase));
 
     private static string RequireHttpUrl(string value)
     {

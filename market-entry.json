@@ -2,7 +2,7 @@
   "id": "video-tool",
   "kind": "plugin",
   "name": "VideoTool 视频工具箱",
-  "description": "视频 GIF、截取、MP3、压缩、封面和信息查询，支持跨平台硬件编码实测、CPU 回退与 WebUI 配置。",
+  "description": "视频 GIF、倒放、倍速、比例裁剪、截取、MP3、压缩、封面和信息查询，支持跨平台硬件编码实测、CPU 回退与 WebUI 配置。",
   "category": "utility",
   "authors": [
     {

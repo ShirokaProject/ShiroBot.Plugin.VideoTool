@@ -13,7 +13,10 @@ internal static class GifConverter
         var fit = config.FitMode == "crop"
             ? $"force_original_aspect_ratio=increase:flags={config.ScaleAlgorithm},crop={config.Width}:{config.Height}{position}"
             : $"force_original_aspect_ratio=decrease:flags={config.ScaleAlgorithm},pad={config.Width}:{config.Height}:(ow-iw)/2:(oh-ih)/2:color=black";
-        return FormattableString.Invariant($"[0:v]fps={config.Fps},scale={config.Width}:{config.Height}:{fit},split[a][b];[a]palettegen=max_colors={config.MaxColors}:stats_mode={config.StatsMode}[p];[b][p]paletteuse=dither={config.Dither}:bayer_scale={config.BayerScale}");
+        var scale = config.FitMode == "full"
+            ? $"scale=w='min({config.Width},{config.Height}*dar)':h='min({config.Height},{config.Width}/dar)':flags={config.ScaleAlgorithm},setsar=1"
+            : $"scale={config.Width}:{config.Height}:{fit}";
+        return FormattableString.Invariant($"[0:v]fps={config.Fps},{scale},split[a][b];[a]palettegen=max_colors={config.MaxColors}:stats_mode={config.StatsMode}[p];[b][p]paletteuse=dither={config.Dither}:bayer_scale={config.BayerScale}");
     }
 
     internal static string[] FfmpegArguments(PluginConfig config, string input, string output)

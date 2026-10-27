@@ -22,7 +22,7 @@ internal static class PluginVerification
         server.Start();
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var serving = ServeAsync(server, input, audioInput, slowStarted, stop.Token);
+        var serving = ServeAsync(server, input, audioInput, Path.Combine(root, "output.gif"), slowStarted, stop.Token);
         var replies = new ConcurrentQueue<MessageSegment[]>();
         var notices = new List<string>();
         var deleted = new List<MessageReference>();
@@ -124,6 +124,28 @@ internal static class PluginVerification
             Check(replies.SelectMany(x => x).OfType<ImageSegment>().Any(v => v.FileName == "cover.jpg"), "vcover replies with a JPEG image");
             await events.OnEventAsync(Message(Channel.Group("group"), new QuoteSegment("source"), new TextSegment("vcompress 0.12")));
             Check(replies.SelectMany(x => x).OfType<VideoSegment>().Any(v => v.FileName == "compressed.mp4"), "vcompress replies with the compressed video");
+            foreach (var operation in new[] { "vreverse", "vspeed 2", "倒放", "倍速 0.5" })
+                await events.OnEventAsync(Message(Channel.Group("group"), new QuoteSegment("source"), new TextSegment(operation)));
+            Check(replies.SelectMany(x => x).OfType<VideoSegment>().Any(v => v.FileName == "reversed.mp4")
+                && replies.SelectMany(x => x).OfType<VideoSegment>().Any(v => v.FileName == "speed.mp4"), "Video reverse and speed route in group chat, including Chinese aliases");
+            foreach (var file in new[] { false, true })
+            {
+                quoted = Message(Channel.Direct("user"), file
+                    ? new FileSegment(baseUrl + "source.gif") { FileName = "animation.GIF" }
+                    : new ImageSegment(baseUrl + "source.gif"));
+                var gifImagesBefore = replies.SelectMany(x => x).OfType<ImageSegment>().Count();
+                foreach (var operation in new[] { "vreverse", "vspeed 2" })
+                    await events.OnEventAsync(Message(Channel.Direct("user"), new QuoteSegment("source"), new TextSegment(operation)));
+                Check(replies.SelectMany(x => x).OfType<ImageSegment>().Count() == gifImagesBefore + 2,
+                    "Quoted GIF images and GIF files return animated GIF segments in direct chat");
+            }
+            quoted = Message(Channel.Group("group"), new VideoSegment(baseUrl + "audio.mp4"));
+            foreach (var layout in new[] { "full", "16:9" })
+            {
+                await events.OnEventAsync(Message(Channel.Group("group"), new QuoteSegment("source"), new TextSegment("2gif " + layout)));
+                var latestGif = replies.SelectMany(x => x).OfType<ImageSegment>().Last();
+                Check(latestGif.Width == 512 && latestGif.Height == 288, "Quoted 2gif full/ratio routes and reports actual dimensions");
+            }
             failNextOutput = true;
             await events.OnEventAsync(Message(Channel.Group("group"), new QuoteSegment("source"), new TextSegment("vinfo")));
             Check(reactions.TakeLast(3).SequenceEqual(new[] { ("351", true), ("351", false), ("9", true) }), "Failed output sending produces the failure reaction instead of the completion reaction");
@@ -195,7 +217,7 @@ internal static class PluginVerification
         Sender = new User("user"), Segments = segments
     };
 
-    private static async Task ServeAsync(HttpListener listener, string input, string audioInput, TaskCompletionSource slowStarted, CancellationToken token)
+    private static async Task ServeAsync(HttpListener listener, string input, string audioInput, string gifInput, TaskCompletionSource slowStarted, CancellationToken token)
     {
         while (!token.IsCancellationRequested)
         {
@@ -221,7 +243,7 @@ internal static class PluginVerification
                 }
                 else
                 {
-                    await using var source = File.OpenRead(request.Request.Url.AbsolutePath == "/audio.mp4" ? audioInput : input);
+                    await using var source = File.OpenRead(request.Request.Url.AbsolutePath switch { "/audio.mp4" => audioInput, "/source.gif" => gifInput, _ => input });
                     request.Response.ContentLength64 = source.Length;
                     await source.CopyToAsync(request.Response.OutputStream, token);
                 }

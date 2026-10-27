@@ -37,7 +37,7 @@ public sealed class PluginConfig
     [ConfigField("输出高度。", Label = "高度", Min = 16, Max = 2048, Group = "gif", GroupLabel = "GIF", GroupOrder = 1, Order = 4)]
     public int Height { get; set; } = 512;
 
-    [ConfigField("crop：放大后按裁剪位置取景，填满输出画布；pad：缩放后填充黑边。", Label = "画面适配", Options = ["crop", "pad"], Group = "gif", GroupLabel = "GIF", GroupOrder = 1, Order = 5)]
+    [ConfigField("crop：裁剪填满画布；pad：保留完整画面并填充黑边；full：保留完整画面和原比例，不加黑边。", Label = "画面适配", Options = ["crop", "pad", "full"], Group = "gif", GroupLabel = "GIF", GroupOrder = 1, Order = 5)]
     public string FitMode { get; set; } = "crop";
 
     [ConfigField("仅 crop 生效。0 最左、50 居中、100 最右；输出尺寸不变。", Label = "水平裁剪位置（%）", Min = 0, Max = 100, Group = "gif", GroupLabel = "GIF", GroupOrder = 1, Order = 14)]
@@ -85,6 +85,9 @@ public sealed class PluginConfig
     [ConfigField("限制 FFmpeg 解码、编码及滤镜线程数；不是 CPU 使用率硬限制。", Label = "FFmpeg 线程数", Min = 1, Max = 16, Group = "advanced", GroupLabel = "高级", GroupOrder = 4, Order = 7)]
     public int FfmpegThreads { get; set; } = 2;
 
+    [ConfigField("倒放需要缓存解码后的画面。按缩放后的分辨率和帧数估算，超过预算时请先 vclip 缩短片段；此值不是进程内存硬限制。", Label = "倒放缓存预算（MiB）", Min = 32, Max = 2048, Group = "video", GroupLabel = "视频", GroupOrder = 2, Order = 11)]
+    public int ReverseBufferMiB { get; set; } = 256;
+
     internal PluginConfig ForCompressionCommand(VideoCommand command)
     {
         var copy = (PluginConfig)MemberwiseClone();
@@ -125,6 +128,18 @@ public sealed class PluginConfig
     internal PluginConfig ForGifCommand(VideoCommand command)
     {
         var copy = (PluginConfig)MemberwiseClone();
+        if (command.FullFrame) copy.FitMode = "full";
+        if (command.RatioWidth is { } rw && command.RatioHeight is { } rh)
+        {
+            var longest = Math.Max(Width, Height);
+            var unit = longest / (double)Math.Max(rw, rh);
+            copy.Width = (int)Math.Round(rw * unit);
+            copy.Height = (int)Math.Round(rh * unit);
+            if (copy.Width < 16 || copy.Height < 16)
+                throw new ArgumentException("此比例在当前 GIF 尺寸下过窄，请使用较接近的比例或增大 GIF 尺寸。");
+            copy.FitMode = "crop";
+            copy.CropXPercent = copy.CropYPercent = 50;
+        }
         if (command.CropOffset is { } offset)
         {
             copy.FitMode = "crop";
@@ -151,6 +166,7 @@ public sealed class PluginConfig
         Range(Lossy, 0, 1000, "有损压缩强度");
         Range(CropXPercent, 0, 100, "水平裁剪位置");
         Range(CropYPercent, 0, 100, "垂直裁剪位置");
+        Range(ReverseBufferMiB, 32, 2048, "倒放缓存预算");
         Range(VideoMaxHeight, 16, 2160, "视频最大高度");
         Range(HardwareProbeSeconds, 2, 60, "硬件探测超时");
         Range(FfmpegThreads, 1, 16, "FFmpeg 线程数");
@@ -164,7 +180,7 @@ public sealed class PluginConfig
         Range(Mp3BitrateKbps, 32, 320, "MP3 比特率");
         Range(VideoAudioKbps, 32, 320, "视频音频比特率");
         Choice(VideoPreset, ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"], "视频预设");
-        Choice(FitMode, ["crop", "pad"], "画面适配");
+        Choice(FitMode, ["crop", "pad", "full"], "画面适配");
         Choice(ScaleAlgorithm, ["lanczos", "bicubic", "bilinear", "neighbor", "area", "spline"], "缩放算法");
         Choice(StatsMode, ["diff", "full"], "调色板统计");
         Choice(Dither, ["bayer", "none", "heckbert", "floyd_steinberg", "sierra2", "sierra2_4a"], "抖动算法");

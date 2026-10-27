@@ -90,6 +90,17 @@ try
     var watch = Stopwatch.StartNew();
     await Expect<OperationCanceledException>(() => GifConverter.RunAsync(config.FfmpegPath, ["-v", "error", "-re", "-f", "lavfi", "-i", "testsrc2=size=32x32:rate=1", "-t", "30", "-f", "null", "-"], "cancel test", cancel.Token), "Cancellation stops the actual FFmpeg process");
     Check(watch.Elapsed < TimeSpan.FromSeconds(5), "Cancellation returns promptly");
+    if (args.Contains("--playback-only"))
+    {
+        await PlaybackVerification.RunAsync(root, config.FfmpegPath, config.GifsiclePath, token);
+        return;
+    }
+    if (args.Contains("--crop-only"))
+    {
+        await CropVerification.RunAsync(root, config.FfmpegPath, config.GifsiclePath, token);
+        return;
+    }
+    await PlaybackVerification.RunAsync(root, config.FfmpegPath, config.GifsiclePath, token);
     await CropVerification.RunAsync(root, config.FfmpegPath, config.GifsiclePath, token);
     await HardwareVerification.RunAsync(root, config.FfmpegPath, token);
     var audioInput = await VideoOperationsVerification.RunAsync(root, input, config.FfmpegPath, token);
